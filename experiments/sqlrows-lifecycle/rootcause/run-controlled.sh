@@ -160,7 +160,22 @@ HTTPServer(("127.0.0.1", 4318), Receiver).serve_forever()
 ' > "$artifacts/otlp-receiver.log" 2>&1 &
 receiver_pid=$!
 trap 'kill "$receiver_pid" 2>/dev/null || true; wait "$receiver_pid" 2>/dev/null || true' EXIT
-python3 -c 'import socket; socket.create_connection(("127.0.0.1", 4318), timeout=5).close()'
+receiver_ready=false
+for attempt in {1..50}; do
+	if python3 -c 'import socket; socket.create_connection(("127.0.0.1", 4318), timeout=1).close()' 2>/dev/null; then
+		receiver_ready=true
+		break
+	fi
+	if ! kill -0 "$receiver_pid" 2>/dev/null; then
+		cat "$artifacts/otlp-receiver.log" >&2
+		exit 1
+	fi
+	sleep 0.1
+done
+if [[ "$receiver_ready" != true ]]; then
+	cat "$artifacts/otlp-receiver.log" >&2
+	exit 1
+fi
 
 # First replay the exact dbclienttx fixture used by the failed workflow under
 # all five conditions. Then reduce its BeginTx path to a tiny program that uses
