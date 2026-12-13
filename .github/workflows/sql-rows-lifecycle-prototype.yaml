@@ -77,12 +77,11 @@ jobs:
           test -f contrib-prototype/experiments/sqlrows-lifecycle/benchmark.sh
           test -f contrib-prototype/instrumentation/database/sql/otelcsql/rowsspan/prototype_lifecycle_test.go
           test -f contrib-prototype/test/apps/dbclient/rows_benchmark_test.go
-          for repo in contrib-baseline contrib-prototype; do
-            cp contrib-prototype/test/apps/dbclient/rows_benchmark_test.go "$repo/test/apps/dbclient/"
-            cp contrib-prototype/test/apps/dbclient/go.mod "$repo/test/apps/dbclient/"
-            cp contrib-prototype/test/apps/dbclient/go.sum "$repo/test/apps/dbclient/"
-            cp contrib-prototype/test/shared/testdb/testdb.go "$repo/test/shared/testdb/"
-          done
+          repo=contrib-baseline
+          cp contrib-prototype/test/apps/dbclient/rows_benchmark_test.go "$repo/test/apps/dbclient/"
+          cp contrib-prototype/test/apps/dbclient/go.mod "$repo/test/apps/dbclient/"
+          cp contrib-prototype/test/apps/dbclient/go.sum "$repo/test/apps/dbclient/"
+          cp contrib-prototype/test/shared/testdb/testdb.go "$repo/test/shared/testdb/"
           grep -q 'benchmark_rows=' contrib-baseline/test/shared/testdb/testdb.go
           grep -q 'benchmark_rows=' contrib-prototype/test/shared/testdb/testdb.go
       - name: Build otelc for both source trees
