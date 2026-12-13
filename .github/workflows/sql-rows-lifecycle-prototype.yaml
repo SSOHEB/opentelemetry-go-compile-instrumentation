@@ -1,24 +1,25 @@
-name: SQL Rows Lifecycle Prototype Validation
+name: SQL Rows Lifecycle Root Cause Matrix
 
 on:
   workflow_dispatch:
     inputs:
       contrib_repository:
-        description: Repository containing the local experimental contrib branch
+        description: Fork containing the prototype commit
         required: true
         type: string
+        default: SSOHEB/opentelemetry-go-compile-contrib
       contrib_ref:
-        description: Prototype branch
+        description: Prototype commit
         required: true
         type: string
-        default: experiment/sql-rows-lifecycle-validation
+        default: 33423b5b5409f2a253327353360010b47eb98633
       contrib_baseline_ref:
-        description: Baseline contrib commit/ref (before the prototype changes)
+        description: Upstream baseline commit
         required: true
         type: string
         default: e20bbd4102e3f60a5e8e5f1034b3eee2f69422b7
       core_ref:
-        description: Verified upstream core revision
+        description: Compiler core commit
         required: true
         type: string
         default: e70af549fb338d55cb3795e79203fb045abf6adc
@@ -27,102 +28,63 @@ permissions:
   contents: read
 
 jobs:
-  validate:
-    name: Go ${{ matrix.go }} SQL rows lifecycle
+  compare:
+    name: Go ${{ matrix.go }} controlled comparison
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         go: ["1.26.10", "1.27.4"]
     steps:
-      - name: Checkout core
+      - name: Checkout experiment harness
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout pinned compiler core
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
           repository: open-telemetry/opentelemetry-go-compile-instrumentation
           ref: ${{ inputs.core_ref }}
           path: core
+          persist-credentials: false
+
+      - name: Checkout upstream baseline contrib
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          repository: open-telemetry/opentelemetry-go-compile-contrib
+          ref: ${{ inputs.contrib_baseline_ref }}
+          path: contrib-baseline
+          persist-credentials: false
+
       - name: Checkout prototype contrib
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
           repository: ${{ inputs.contrib_repository }}
           ref: ${{ inputs.contrib_ref }}
           path: contrib-prototype
-      - name: Checkout baseline contrib
-        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
-        with:
-          repository: ${{ inputs.contrib_repository }}
-          ref: ${{ inputs.contrib_baseline_ref }}
-          path: contrib-baseline
+          persist-credentials: false
+
       - name: Install Go
-        uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c # v6.1.0
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: ${{ matrix.go }}
-          cache: true
-          cache-dependency-path: |
-            core/go.sum
-            contrib-prototype/instrumentation/database/sql/otelcsql/go.sum
-            contrib-prototype/test/go.sum
-            contrib-prototype/test/apps/dbclient/go.sum
-            contrib-baseline/test/apps/dbclient/go.sum
-            contrib-baseline/instrumentation/database/sql/otelcsql/go.sum
-            contrib-baseline/test/go.sum
-      - name: Record source revisions and prepare identical benchmark fixture
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts
-          printf 'core=%s\n' "$(git -C core rev-parse HEAD)" | tee artifacts/core-revision.txt
-          printf 'baseline-contrib=%s\n' "$(git -C contrib-baseline rev-parse HEAD)" | tee artifacts/baseline-revision.txt
-          printf 'prototype-contrib=%s\n' "$(git -C contrib-prototype rev-parse HEAD)" | tee artifacts/prototype-revision.txt
-          test -f contrib-prototype/experiments/sqlrows-lifecycle/benchmark.sh
-          test -f contrib-prototype/instrumentation/database/sql/otelcsql/rowsspan/prototype_lifecycle_test.go
-          test -f contrib-prototype/test/apps/dbclient/rows_benchmark_test.go
-          repo=contrib-baseline
-          cp contrib-prototype/test/apps/dbclient/rows_benchmark_test.go "$repo/test/apps/dbclient/"
-          cp contrib-prototype/test/apps/dbclient/go.mod "$repo/test/apps/dbclient/"
-          cp contrib-prototype/test/apps/dbclient/go.sum "$repo/test/apps/dbclient/"
-          cp contrib-prototype/test/shared/testdb/testdb.go "$repo/test/shared/testdb/"
-          grep -q 'benchmark_rows=' contrib-baseline/test/shared/testdb/testdb.go
-          grep -q 'benchmark_rows=' contrib-prototype/test/shared/testdb/testdb.go
-      - name: Build otelc for both source trees
-        run: |
-          set -euo pipefail
-          mkdir -p contrib-baseline/experiments/sqlrows-lifecycle contrib-prototype/experiments/sqlrows-lifecycle
-          go -C core build -o ../contrib-baseline/experiments/sqlrows-lifecycle/otelc ./tool/cmd/otelc
-          go -C core build -o ../contrib-prototype/experiments/sqlrows-lifecycle/otelc ./tool/cmd/otelc
-      - name: Full SQL instrumentation race tests
-        working-directory: contrib-prototype
-        run: |
-          set -euo pipefail
-          mkdir -p experiments/sqlrows-lifecycle/results
-          go -C instrumentation/database/sql/otelcsql test -race -v -count=1 ./dsnparse/... ./rowsspan/... ./semconv/... 2>&1 | tee experiments/sqlrows-lifecycle/results/unit-race.log
-      - name: SQL integration suite under race detector (includes lifecycle regression)
-        working-directory: contrib-prototype
+          check-latest: false
+
+      - name: Run controlled comparison and reduction
+        id: compare
         env:
-          OTELC_PATH: ${{ github.workspace }}/contrib-prototype/experiments/sqlrows-lifecycle/otelc
-          GOFLAGS: -race
-        run: |
-          set -euo pipefail
-          go -C test test -race -v -count=1 -tags integration -run 'TestDBClient|TestDBClientTxParent' ./integration/... 2>&1 | tee experiments/sqlrows-lifecycle/results/integration-race.log
-      - name: Baseline and prototype SQL benchmarks
-        env:
-          CORE_DIR: ${{ github.workspace }}/core
-          BASE_DIR: ${{ github.workspace }}/contrib-baseline
-          PROTO_DIR: ${{ github.workspace }}/contrib-prototype
-          RESULTS_DIR: ${{ github.workspace }}/artifacts/benchmarks
-          GOMAXPROCS: "2"
-        run: |
-          set -euo pipefail
-          bash contrib-prototype/experiments/sqlrows-lifecycle/benchmark.sh 2>&1 | tee artifacts/benchmark-run.log
-      - name: Collect all test logs
-        if: always()
-        run: |
-          mkdir -p artifacts/logs
-          cp contrib-prototype/experiments/sqlrows-lifecycle/results/*.log artifacts/logs/ 2>/dev/null || true
-      - name: Upload raw logs and benchmark results
+          GO_VERSION: ${{ matrix.go }}
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "1"
+        shell: bash
+        run: bash experiments/sqlrows-lifecycle/rootcause/run-controlled.sh
+
+      - name: Upload build artifacts, transformed source, commands, binaries, and crash logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: sql-rows-lifecycle-go-${{ matrix.go }}
-          if-no-files-found: warn
-          path: artifacts/**
+          name: sql-rows-rootcause-go-${{ matrix.go }}
+          if-no-files-found: error
+          path: artifacts/go-${{ matrix.go }}/**
