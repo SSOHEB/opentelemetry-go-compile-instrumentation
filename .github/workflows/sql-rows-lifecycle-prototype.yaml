@@ -95,7 +95,12 @@ jobs:
           typos_archive_path=$(tar -tzf "$RUNNER_TEMP/typos.tgz" | awk '/(^|\/)typos$/ {path=$0} END {if (path) print path}')
           test -n "$typos_archive_path"
           tar -xzf "$RUNNER_TEMP/typos.tgz" -C "$RUNNER_TEMP" "$typos_archive_path"
-          install -m 0755 "$RUNNER_TEMP/$typos_archive_path" "$RUNNER_TEMP/typos"
+          typos_source="$RUNNER_TEMP/${typos_archive_path#./}"
+          if [[ "$typos_source" != "$RUNNER_TEMP/typos" ]]; then
+            install -m 0755 "$typos_source" "$RUNNER_TEMP/typos"
+          else
+            chmod 0755 "$typos_source"
+          fi
           "$RUNNER_TEMP/typos" --version
           test "$("$RUNNER_TEMP/typos" --version)" = "typos 1.40.0"
           export PATH="$RUNNER_TEMP:$PATH"
