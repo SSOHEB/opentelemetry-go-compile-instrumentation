@@ -17,12 +17,12 @@ on:
         description: Upstream baseline commit
         required: true
         type: string
-        default: e20bbd4102e3f60a5e8e5f1034b3eee2f69422b7
+        default: 9124948aba2ff68e32b60ce073a39a8321e1ed5a
       core_ref:
         description: Compiler core commit
         required: true
         type: string
-        default: e70af549fb338d55cb3795e79203fb045abf6adc
+        default: 464784c789034bf89323c8faefbca75fe8fe06e5
 
 permissions:
   contents: read
@@ -91,7 +91,13 @@ jobs:
           git add -N instrumentation/database/sql/otelcsql/rows_read.go
           curl -fsSL https://github.com/crate-ci/typos/releases/download/v1.40.0/typos-v1.40.0-x86_64-unknown-linux-musl.tar.gz -o "$RUNNER_TEMP/typos.tgz"
           echo "485405d0a92871f45ead0703d23c04ae6969ad4a6e5799794f55eb04b9f07801  $RUNNER_TEMP/typos.tgz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/typos.tgz" -C "$RUNNER_TEMP" typos
+          tar -tzf "$RUNNER_TEMP/typos.tgz" | tee "$RUNNER_TEMP/typos-contents.txt"
+          typos_archive_path=$(tar -tzf "$RUNNER_TEMP/typos.tgz" | awk '/(^|\/)typos$/ {print; exit}')
+          test -n "$typos_archive_path"
+          tar -xzf "$RUNNER_TEMP/typos.tgz" -C "$RUNNER_TEMP" "$typos_archive_path"
+          install -m 0755 "$RUNNER_TEMP/$typos_archive_path" "$RUNNER_TEMP/typos"
+          "$RUNNER_TEMP/typos" --version
+          test "$("$RUNNER_TEMP/typos" --version)" = "typos 1.40.0"
           export PATH="$RUNNER_TEMP:$PATH"
           make all
 
