@@ -10,12 +10,14 @@ import (
 )
 
 type probe struct {
+	asked            atomic.Bool
 	n, ends          atomic.Int32
 	done             chan error
 	entered, release chan struct{}
 }
 
-func (p *probe) Next() {}
+func (p *probe) Attempted() bool { return p.asked.Load() }
+func (p *probe) Next()           { p.asked.Store(true) }
 func (p *probe) Row() {
 	if p.entered != nil {
 		close(p.entered)
@@ -51,13 +53,13 @@ func TestBoundary(t *testing.T) {
 			p := &probe{done: make(chan error, 3)}
 			if mode == "before" {
 				rows.Close()
-				rows.OtelAttachRead(p)
-				if rows.OtelcRead != nil {
+				sql.OtelAttachRead(rows, p)
+				if sql.OtelHeld(rows) {
 					t.Fatal("retained")
 				}
 				return
 			}
-			rows.OtelAttachRead(p)
+			sql.OtelAttachRead(rows, p)
 			switch mode {
 			case "during":
 				p.entered = make(chan struct{})
@@ -109,7 +111,7 @@ func TestBoundary(t *testing.T) {
 				t.Fatal("lost")
 			}
 			rows.Close()
-			if rows.OtelcRead != nil || p.ends.Load() != 1 || mode != "unread" && p.n.Load() != 1 {
+			if sql.OtelHeld(rows) || p.ends.Load() != 1 || mode != "unread" && p.n.Load() != 1 {
 				t.Fatal("lifetime")
 			}
 		})

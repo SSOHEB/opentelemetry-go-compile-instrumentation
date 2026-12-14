@@ -108,6 +108,20 @@ func TestDBClient(t *testing.T) {
 		requireRowsSpan(t, f.Traces(), query, "rows SELECT testdb", 5)
 	})
 
+	t.Run("FirstCanceled", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		f.Run("dbclient", "-op=first-canceled")
+		q := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
+		r := requireRowsSpan(t, f.Traces(), q, "rows SELECT testdb", 0)
+		require.Equal(t, ptrace.StatusCodeError, r.Status().Code())
+		require.Equal(t, "context canceled", r.Status().Message())
+		require.Len(t, testutil.AllSpans(f.Traces()), 2)
+	})
+	t.Run("NeverReadCanceled", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		f.Run("dbclient", "-op=never-read")
+		f.RequireSingleSpan()
+	})
 	t.Run("QueryCanceled", func(t *testing.T) {
 		// A canceled context closes the rows without Close, and Next returns
 		// false: the rows span ends there, with the error, and not at the

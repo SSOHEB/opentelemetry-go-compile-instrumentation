@@ -14,8 +14,9 @@ cp boundary/{rows.go,boundary.go,otelc.yaml} contrib-boundary/$sql/
 cp boundary/main.go contrib-boundary/$app/
 cp boundary/testdb.go contrib-boundary/test/shared/testdb/
 cp boundary/db_client*go contrib-boundary/test/integration/
+cp boundary/attempted.go contrib-boundary/$sql/rowsspan/
 python3 boundary/overlay.py
-(cd contrib-boundary/test/shared/testdb && go test -race -overlay "$root/boundary/overlay.json" -count=20 -timeout=90s -v "$root/boundary/check_test.go")
+(cd contrib-boundary/test/shared/testdb && go test -race -overlay "$root/boundary/overlay.json" -count=20 -timeout=90s -v "$root/boundary/check_test.go" "$root/boundary/first_test.go")
 (cd contrib-boundary/$sql && go test -race ./rowsspan)
 (cd core && go build -o "$root/otelc" ./tool/cmd/otelc)
 (cd contrib-boundary/test && OTELC_PATH="$root/otelc" OTELC_TEST_GOCACHE="$RUNNER_TEMP/int" go test -tags=integration -count=1 -v -parallel 1 ./integration -run '^(TestDBClient|TestDBClientTxCanceledWithoutFollowup)$')

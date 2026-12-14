@@ -28,5 +28,5 @@ func startRowsRead(ictx hook.HookContext, rows *sql.Rows, err error) {
 	if !ok || st.span == nil || !st.span.SpanContext().IsSampled() {
 		return
 	}
-	rows.OtelAttachRead(rowsspan.Start(st.ctx, tracer, "rows "+semconv.SpanName(st.req)))
+	sql.OtelAttachRead(rows, rowsspan.Start(st.ctx, tracer, "rows "+semconv.SpanName(st.req)))
 }

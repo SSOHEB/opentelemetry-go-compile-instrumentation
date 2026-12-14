@@ -63,6 +63,26 @@ func main() {
 		doQueryRow(ctx, db)
 	case "query-multi-rawbytes":
 		doQueryMultiRawBytes(ctx, db)
+	case "first-canceled", "never-read":
+		ctx, cancel := context.WithCancel(ctx)
+		rows, err := db.QueryContext(ctx, "SELECT 1")
+		if err != nil {
+			log.Fatal(err)
+		}
+		cancel()
+		until := time.Now().Add(2 * time.Second)
+		for db.Stats().InUse != 0 {
+			if time.Now().After(until) {
+				log.Fatal("close timeout")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if *op == "first-canceled" {
+			if rows.Next() || rows.Err() != context.Canceled || rows.Next() {
+				log.Fatal("first read")
+			}
+		}
+		rows.Close()
 	case "query-canceled":
 		doQueryCanceled(ctx, db)
 	case "query-canceled-no-next":

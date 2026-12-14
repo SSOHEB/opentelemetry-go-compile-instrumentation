@@ -74,7 +74,9 @@ add_new_field_rows:
   do:
     - add_struct_fields:
         new_field:
-          - name: OtelcRead
+          - name: otelcFirstNext
+            type: bool
+          - name: otelcRead
             type: any
 
 hook_open:
@@ -320,16 +322,34 @@ count_locked:
   do:
     - inject_code:
         raw: |
-          if r, traced := rs.OtelcRead.(otelRead); traced {
+          if r, traced := rs.otelcRead.(otelRead); traced && !rs.closed {
             r.Next()
             defer func(){ if ok { r.Row() } }()
           }
 finish_close:
   target: database/sql
   where:
-    func: close
+    func: Close
     recv: "*Rows"
   do:
     - inject_code:
         raw: |
-          defer rs.otelFinishRead()
+          defer rs.otelFinishRead(false,false)
+finish_auto:
+  target: database/sql
+  where:
+    func: awaitDone
+    recv: "*Rows"
+  do:
+    - inject_code:
+        raw: |
+          defer rs.otelFinishRead(true,false)
+first_cancel:
+  target: database/sql
+  where:
+    func: Next
+    recv: "*Rows"
+  do:
+    - inject_code:
+        raw: |
+          if !rs.otelcFirstNext {rs.otelcFirstNext=true; defer rs.otelFinishRead(false,true)}
