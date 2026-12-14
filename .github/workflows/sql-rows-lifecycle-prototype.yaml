@@ -102,7 +102,7 @@ jobs:
             chmod 0755 "$typos_source"
           fi
           "$RUNNER_TEMP/typos" --version
-          test "$("$RUNNER_TEMP/typos" --version)" = "typos 1.40.0"
+          test "$("$RUNNER_TEMP/typos" --version)" = "typos-cli 1.40.0"
           export PATH="$RUNNER_TEMP:$PATH"
           make all
 
