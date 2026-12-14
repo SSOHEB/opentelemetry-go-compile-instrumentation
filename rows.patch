@@ -85,7 +85,7 @@ index 5abec38..e2aed9d 100644
 +            defer rs.otelcEndRead(otelcFirstNext)
 +          }
 diff --git a/instrumentation/database/sql/otelcsql/rows.go b/instrumentation/database/sql/otelcsql/rows.go
-index f3ff301..f152f8d 100644
+index f3ff301..c18ffc5 100644
 --- a/instrumentation/database/sql/otelcsql/rows.go
 +++ b/instrumentation/database/sql/otelcsql/rows.go
 @@ -5,6 +5,7 @@ package db
@@ -104,7 +104,7 @@ index f3ff301..f152f8d 100644
 -// rowsspan. The read state lives in the OtelcRead field added to sql.Rows, so
 -// counting a row costs a type assertion and an atomic add, and the state goes
 -// away with the rows.
-+// The query after-hook runs after Rows.initContextClose has started the
++// The query after-hook runs after Rows.initContextClose may have started the
 +// cancellation goroutine. Attach under the same lock that protects close.
 +//
 +//go:linkname attachRowsRead database/sql.otelcAttachRowsRead
@@ -181,10 +181,10 @@ index f3ff301..f152f8d 100644
  }
 diff --git a/instrumentation/database/sql/otelcsql/rows_read.go b/instrumentation/database/sql/otelcsql/rows_read.go
 new file mode 100644
-index 0000000..4b52fa3
+index 0000000..546d2c7
 --- /dev/null
 +++ b/instrumentation/database/sql/otelcsql/rows_read.go
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,81 @@
 +//go:build ignore
 +
 +// Copyright The OpenTelemetry Authors
@@ -250,14 +250,20 @@ index 0000000..4b52fa3
 +	rs.otelcRead = nil
 +	// Err reads hitEOF, which Next may still be writing. Only consult the
 +	// error protected by closemu and the cancellation error published by awaitDone.
-+	err := rs.lasterrOrErrLocked(nil)
++	// close has already replaced the end-of-stream EOF with the driver
++	// Close result. Filtering EOF again would hide an error from Close.
++	err := rs.lasterr
 +	if e := rs.contextDone.Load(); e != nil {
 +		err = *e
 +	}
 +	rs.closemu.Unlock()
 +
 +	// A span processor panic must not escape into database/sql.
-+	defer func() { recover() }()
++	defer func() {
++		if err := recover(); err != nil {
++			println("failed to end database/sql rows span")
++		}
++	}()
 +	r.End(err)
 +}
 diff --git a/instrumentation/database/sql/otelcsql/rowsspan/rowsspan.go b/instrumentation/database/sql/otelcsql/rowsspan/rowsspan.go
@@ -340,27 +346,29 @@ index 6f85cbb..fd7b4a4 100644
  	}
  	slog.Info("query canceled", "err", rows.Err())
 diff --git a/test/integration/db_client_test.go b/test/integration/db_client_test.go
-index 5628552..125dc1b 100644
+index 5628552..4e4075b 100644
 --- a/test/integration/db_client_test.go
 +++ b/test/integration/db_client_test.go
-@@ -99,6 +99,31 @@ func TestDBClient(t *testing.T) {
+@@ -99,6 +99,33 @@ func TestDBClient(t *testing.T) {
  		requireRowsSpan(t, f.Traces(), span, "rows SELECT testdb", 1)
  	})
  
 +	t.Run("QueryCanceledBeforeFirstNext", func(t *testing.T) {
 +		f := testutil.NewTestFixture(t)
 +		f.Run("dbclient", "-op=first-canceled")
-+		q := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
-+		r := requireRowsSpan(t, f.Traces(), q, "rows SELECT testdb", 0)
-+		require.Equal(t, ptrace.StatusCodeError, r.Status().Code())
-+		require.Equal(t, "context canceled", r.Status().Message())
++		query := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
++		rows := requireRowsSpan(t, f.Traces(), query, "rows SELECT testdb", 0)
++		require.Equal(t, ptrace.StatusCodeError, rows.Status().Code())
++		require.Equal(t, "context canceled", rows.Status().Message())
 +		require.Len(t, testutil.AllSpans(f.Traces()), 2)
 +	})
++
 +	t.Run("QueryCanceledUnread", func(t *testing.T) {
 +		f := testutil.NewTestFixture(t)
 +		f.Run("dbclient", "-op=never-read")
 +		f.RequireSingleSpan()
 +	})
++
 +	t.Run("QueryCanceledWithoutFollowup", func(t *testing.T) {
 +		f := testutil.NewTestFixture(t)
 +		f.Run("dbclient", "-op=query-canceled-no-next")

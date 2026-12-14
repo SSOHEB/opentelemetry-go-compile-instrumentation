@@ -16,6 +16,9 @@ python3 boundary/overlay.py
 (cd contrib-boundary/$sql && go test -race ./rowsspan ./semconv ./dsnparse)
 (cd core && go build -o "$root/otelc" ./tool/cmd/otelc)
 (cd contrib-boundary/test && OTELC_PATH="$root/otelc" OTELC_TEST_GOCACHE="$RUNNER_TEMP/int" go test -tags=integration -count=1 -v -parallel 1 ./integration -run '^(TestDBClient|TestDBClientTxParent|TestDBClientUsedDuringInit|TestDBOpenedDuringInit|TestPGXClient)$')
+for tag in integration e2e; do
+ (cd contrib-boundary/test && OTELC_PATH="$root/otelc" OTELC_TEST_GOCACHE="$RUNNER_TEMP/int" go test -tags="$tag" -count=1 -v "./$tag" -run '^Test(HTTP|GRPC)ServerDBClient$')
+done
 cp boundary/main.go contrib-boundary/$app/
 cp boundary/testdb.go contrib-boundary/test/shared/testdb/
 cp boundary/db_client*go contrib-boundary/test/integration/

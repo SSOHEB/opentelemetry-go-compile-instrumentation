@@ -110,6 +110,9 @@ func (c *testConn) Ping(ctx context.Context) error {
 
 // Implement driver.QueryerContext for direct query support
 func (c *testConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if query == "SELECT close_error" {
+		return &testRows{closeErr: io.EOF, columns: []string{"id"}, data: [][]driver.Value{{int64(1)}}}, nil
+	}
 	if query == "SELECT multi_result_sets" {
 		return &testRows{resultSets: []testResultSet{
 			{columns: []string{"id", "name"}, data: [][]driver.Value{{int64(1), "one"}, {int64(2), "two"}}},
@@ -185,6 +188,7 @@ func (t *testTx) Rollback() error {
 }
 
 type testRows struct {
+	closeErr      error
 	columns       []string
 	data          [][]driver.Value
 	resultSets    []testResultSet
@@ -206,7 +210,7 @@ func (r *testRows) Columns() []string {
 }
 
 func (r *testRows) Close() error {
-	return nil
+	return r.closeErr
 }
 
 func (r *testRows) Next(dest []driver.Value) error {

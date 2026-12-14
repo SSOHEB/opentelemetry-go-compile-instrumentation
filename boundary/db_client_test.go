@@ -88,6 +88,14 @@ func TestDBClient(t *testing.T) {
 		require.Len(t, testutil.AllSpans(f.Traces()), 2, "the query span and its rows span")
 	})
 
+	t.Run("DriverCloseError", func(t *testing.T) {
+		f := testutil.NewTestFixture(t)
+		f.Run("dbclient", "-op=close-error")
+		query := testutil.RequireSpan(t, f.Traces(), testutil.IsClient)
+		rows := requireRowsSpan(t, f.Traces(), query, "rows SELECT testdb", 1)
+		require.Equal(t, ptrace.StatusCodeError, rows.Status().Code())
+		require.Equal(t, "EOF", rows.Status().Message())
+	})
 	t.Run("QueryRow", func(t *testing.T) {
 		// QueryRowContext runs QueryContext, and Row.Scan reads the row.
 		f := testutil.NewTestFixture(t)

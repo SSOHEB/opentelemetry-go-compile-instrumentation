@@ -59,6 +59,14 @@ func main() {
 		doExec(ctx, db)
 	case "query":
 		doQuery(ctx, db)
+	case "close-error":
+		rows, err := db.QueryContext(ctx, "SELECT close_error")
+		if err != nil || !rows.Next() {
+			log.Fatal("query")
+		}
+		if err = rows.Close(); err == nil || err.Error() != "EOF" {
+			log.Fatal("close error")
+		}
 	case "query-row":
 		doQueryRow(ctx, db)
 	case "query-multi-rawbytes":
