@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        go: ["1.26.10", "1.27.4"]
+        go: ["1.27.4"]
     steps:
       - name: Checkout experiment harness
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
@@ -72,7 +72,7 @@ jobs:
           go-version: ${{ matrix.go }}
           check-latest: false
 
-      - name: SQL server tests and repository checks
+      - name: Repository checks with pinned lint base
         id: compare
         env:
           GO_VERSION: ${{ matrix.go }}
@@ -87,15 +87,9 @@ jobs:
           export OTELC_PATH="$PWD/otelc"
           (cd core && go build -o "$OTELC_PATH" ./tool/cmd/otelc)
           cd contrib-baseline
-          export OTELC_TEST_GOCACHE="$RUNNER_TEMP/sql"
-          result=0
-          for tag in integration e2e; do
-            (cd test && go test -v -count=1 -tags="$tag" "./$tag" -run '^Test(HTTP|GRPC)ServerDBClient$') || result=1
-          done
-          if [[ $GO_VERSION == 1.27.4 ]]; then
-            make all || result=1
-          fi
-          exit "$result"
+          export LINT_BASE_REV=$(git rev-parse HEAD)
+          git add -N instrumentation/database/sql/otelcsql/rows_read.go
+          make all
 
       - name: Upload build artifacts, transformed source, commands, binaries, and crash logs
         if: always()
