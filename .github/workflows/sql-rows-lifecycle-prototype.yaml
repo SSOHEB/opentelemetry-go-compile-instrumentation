@@ -92,7 +92,7 @@ jobs:
           curl -fsSL https://github.com/crate-ci/typos/releases/download/v1.40.0/typos-v1.40.0-x86_64-unknown-linux-musl.tar.gz -o "$RUNNER_TEMP/typos.tgz"
           echo "485405d0a92871f45ead0703d23c04ae6969ad4a6e5799794f55eb04b9f07801  $RUNNER_TEMP/typos.tgz" | sha256sum -c -
           tar -tzf "$RUNNER_TEMP/typos.tgz" | tee "$RUNNER_TEMP/typos-contents.txt"
-          typos_archive_path=$(tar -tzf "$RUNNER_TEMP/typos.tgz" | awk '/(^|\/)typos$/ {print; exit}')
+          typos_archive_path=$(tar -tzf "$RUNNER_TEMP/typos.tgz" | awk '/(^|\/)typos$/ {path=$0} END {if (path) print path}')
           test -n "$typos_archive_path"
           tar -xzf "$RUNNER_TEMP/typos.tgz" -C "$RUNNER_TEMP" "$typos_archive_path"
           install -m 0755 "$RUNNER_TEMP/$typos_archive_path" "$RUNNER_TEMP/typos"
