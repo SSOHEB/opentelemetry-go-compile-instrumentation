@@ -27,9 +27,9 @@ for v in baseline boundary; do
  (cd contrib-$v/$app
  sha256sum *.go go.mod go.sum ../../shared/testdb/testdb.go
  go mod edit -replace=go.opentelemetry.io/otelc-contrib/test/shared/testdb=../../shared/testdb -replace=go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql=../../../$sql
- GOCACHE=$RUNNER_TEMP/cache-$v "$root/otelc" go test -c -o "$root/$v" .
- go version -m "$root/$v" > "$out/$v.modules"
- "$root/$v" -test.run TestVariableSizeSQLDriver)
+ GOCACHE=$RUNNER_TEMP/cache-$v "$root/otelc" go test -c -o "$root/$v.bin" .
+ go version -m "$root/$v.bin" > "$out/$v.modules"
+ "$root/$v.bin" -test.run TestVariableSizeSQLDriver)
 done
 export OTEL_TRACES_EXPORTER=none OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none
 for mode in sampled unsampled disabled; do
@@ -40,14 +40,15 @@ for mode in sampled unsampled disabled; do
  for order in ab ab ba ab ba ab ba ab ba ab ba ab ba; do
  for k in 0 1; do
  case ${order:k:1} in a) v=baseline;; b) v=boundary;; esac
- ./$v -test.run '^$' -test.bench BenchmarkSQLRows -test.benchmem -test.benchtime 150ms > "$out/$mode-$i-$v.txt"
+ ./$v.bin -test.run '^$' -test.bench BenchmarkSQLRows -test.benchmem -test.benchtime 150ms > "$out/$mode-$i-$v.txt"
  done
  i=$((i+1))
  done
  for v in baseline boundary; do
- ./$v -test.run '^$' -test.bench 'BenchmarkSQLRows/rows-10000$' -test.benchtime 2s -test.cpuprofile "$out/$mode-$v.cpu"
- go tool pprof -top ./$v "$out/$mode-$v.cpu" > "$out/$mode-$v.top"
+ ./$v.bin -test.run '^$' -test.bench 'BenchmarkSQLRows/rows-10000$' -test.benchtime 2s -test.cpuprofile "$out/$mode-$v.cpu"
+ go tool pprof -top ./$v.bin "$out/$mode-$v.cpu" > "$out/$mode-$v.top"
  done
 done
+
 
 
