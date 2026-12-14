@@ -31,7 +31,7 @@ jobs:
   compare:
     name: Go ${{ matrix.go }} controlled comparison
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -72,14 +72,30 @@ jobs:
           go-version: ${{ matrix.go }}
           check-latest: false
 
-      - name: Run controlled comparison and reduction
+      - name: SQL server tests and repository checks
         id: compare
         env:
           GO_VERSION: ${{ matrix.go }}
           GOTOOLCHAIN: local
           CGO_ENABLED: "1"
         shell: bash
-        run: bash boundary/run.sh
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/go-$GO_VERSION
+          exec > >(tee artifacts/go-$GO_VERSION/extra.log) 2>&1
+          git -C contrib-baseline apply "$PWD/rows.patch"
+          export OTELC_PATH="$PWD/otelc"
+          (cd core && go build -o "$OTELC_PATH" ./tool/cmd/otelc)
+          cd contrib-baseline
+          export OTELC_TEST_GOCACHE="$RUNNER_TEMP/sql"
+          result=0
+          for tag in integration e2e; do
+            (cd test && go test -v -count=1 -tags="$tag" "./$tag" -run '^Test(HTTP|GRPC)ServerDBClient$') || result=1
+          done
+          if [[ $GO_VERSION == 1.27.4 ]]; then
+            make all || result=1
+          fi
+          exit "$result"
 
       - name: Upload build artifacts, transformed source, commands, binaries, and crash logs
         if: always()
