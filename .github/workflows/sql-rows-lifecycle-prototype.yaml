@@ -1,4 +1,4 @@
-name: SQL Rows Lifecycle Root Cause Matrix
+name: SQL Rows Lifecycle Pending Read Validation
 
 on:
   workflow_dispatch:
@@ -79,7 +79,7 @@ jobs:
           GOTOOLCHAIN: local
           CGO_ENABLED: "1"
         shell: bash
-        run: bash experiments/sqlrows-lifecycle/rootcause/run-controlled.sh
+        run: bash final/run.sh
 
       - name: Upload build artifacts, transformed source, commands, binaries, and crash logs
         if: always()
@@ -88,3 +88,4 @@ jobs:
           name: sql-rows-rootcause-go-${{ matrix.go }}
           if-no-files-found: error
           path: artifacts/go-${{ matrix.go }}/**
+
