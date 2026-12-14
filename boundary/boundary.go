@@ -21,6 +21,10 @@ func (rs *Rows) OtelAttachRead(r any) {
 func (rs *Rows) otelFinishRead() {
 	rs.closemu.Lock()
 	r, _ := rs.OtelcRead.(otelRead)
+	if r == nil {
+		rs.closemu.Unlock()
+		return
+	}
 	rs.OtelcRead = nil
 	err := rs.lasterr
 	if err == io.EOF {
@@ -30,8 +34,6 @@ func (rs *Rows) otelFinishRead() {
 		err = *e
 	}
 	rs.closemu.Unlock()
-	if r != nil {
-		defer func() { recover() }()
-		r.End(err)
-	}
+	defer func() { recover() }()
+	r.End(err)
 }
