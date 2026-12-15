@@ -9,7 +9,7 @@ ln -s contrib-baseline .contrib-baseline-validation
 mkdir -p verify/repro
 cp rows.patch verify/
 cp investigation/{go.mod,repro_test.go,gen_overlay.py} verify/repro/
-(cd verify/repro && python3 gen_overlay.py)
+(cd verify/repro && GIT_CEILING_DIRECTORIES="$root/verify" python3 gen_overlay.py)
 (cd verify/repro && go test -overlay .generated/overlay.json -count=1 -v .) || echo "overlay diagnostic exit $?"
 cp -a contrib-baseline contrib-frozen
 git -C contrib-frozen apply "$root/rows.patch"
