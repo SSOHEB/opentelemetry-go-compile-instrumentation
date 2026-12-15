@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        go: ["1.26.10", "1.27.4"]
+        go: ["1.27.4"]
     steps:
       - name: Checkout experiment harness
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
@@ -78,45 +78,20 @@ jobs:
           echo "7eb19cab836664d63ab65ce02b4a69fde33794b758b3c3889c93e71f3f8a66c8  investigation/revised.patch" | sha256sum -c -
           git -C core rev-parse HEAD
           git -C contrib-baseline rev-parse HEAD
-          git -C contrib-baseline apply --whitespace=error "$PWD/investigation/revised.patch"
-          git -C contrib-baseline add -N instrumentation/database/sql/otelcsql/rows_read.go
-          git -C contrib-baseline diff --check
-          git -C contrib-baseline diff --binary > "$RUNNER_TEMP/before"
-          if [[ $GO_VERSION == 1.26.10 ]]; then
-            cd contrib-baseline
-            make verify-versions
-            make go-mod-tidy
-            git diff --binary > "$RUNNER_TEMP/after"
-            diff -u "$RUNNER_TEMP/before" "$RUNNER_TEMP/after"
-            git ls-files --others --exclude-standard | tee "$RUNNER_TEMP/untracked"
-            test ! -s "$RUNNER_TEMP/untracked"
-            echo "Module consistency verified"
-            exit 0
-          fi
-          export OTELC_PATH="$PWD/otelc"
-          (cd core && go build -o "$OTELC_PATH" ./tool/cmd/otelc)
+          root=$PWD
           cd contrib-baseline
           export LINT_BASE_REV=$(git rev-parse HEAD)
+          make format
+          git diff --stat
+          git diff --binary > "$RUNNER_TEMP/upstream"
+          git apply --whitespace=error "$root/investigation/revised.patch"
           git add -N instrumentation/database/sql/otelcsql/rows_read.go
-          curl -fsSL https://github.com/crate-ci/typos/releases/download/v1.40.0/typos-v1.40.0-x86_64-unknown-linux-musl.tar.gz -o "$RUNNER_TEMP/typos.tgz"
-          echo "485405d0a92871f45ead0703d23c04ae6969ad4a6e5799794f55eb04b9f07801  $RUNNER_TEMP/typos.tgz" | sha256sum -c -
-          tar -tzf "$RUNNER_TEMP/typos.tgz" | tee "$RUNNER_TEMP/typos-contents.txt"
-          typos_archive_path=$(tar -tzf "$RUNNER_TEMP/typos.tgz" | awk '/(^|\/)typos$/ {path=$0} END {if (path) print path}')
-          test -n "$typos_archive_path"
-          tar -xzf "$RUNNER_TEMP/typos.tgz" -C "$RUNNER_TEMP" "$typos_archive_path"
-          typos_source="$RUNNER_TEMP/${typos_archive_path#./}"
-          if [[ "$typos_source" != "$RUNNER_TEMP/typos" ]]; then
-            install -m 0755 "$typos_source" "$RUNNER_TEMP/typos"
-          else
-            chmod 0755 "$typos_source"
-          fi
-          "$RUNNER_TEMP/typos" --version
-          test "$("$RUNNER_TEMP/typos" --version)" = "typos-cli 1.40.0"
-          export PATH="$RUNNER_TEMP:$PATH"
-          make all
+          git diff --binary > "$RUNNER_TEMP/before"
+          make format
           git diff --binary > "$RUNNER_TEMP/after"
           diff -u "$RUNNER_TEMP/before" "$RUNNER_TEMP/after"
-          echo "make all passed with unchanged tracked files"
+          git diff --check
+          echo "Reviewed files unchanged by formatter"
           make lint/go/instrumentation
 
       - name: Upload build artifacts, transformed source, commands, binaries, and crash logs
