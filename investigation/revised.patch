@@ -1,5 +1,5 @@
 diff --git a/instrumentation/database/sql/otelcsql/otelc.yaml b/instrumentation/database/sql/otelcsql/otelc.yaml
-index 5abec38..eb00159 100644
+index 5abec38..61c5819 100644
 --- a/instrumentation/database/sql/otelcsql/otelc.yaml
 +++ b/instrumentation/database/sql/otelcsql/otelc.yaml
 @@ -74,7 +74,11 @@ add_new_field_rows:
@@ -15,12 +15,11 @@ index 5abec38..eb00159 100644
              type: any
  
  hook_open:
-@@ -306,25 +310,54 @@ hook_stmt_query_context:
+@@ -306,25 +310,67 @@ hook_stmt_query_context:
          after: afterStmtQueryContextInstrumentation
          path: "go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql"
  
 -# Next and Close give the rows of a traced query a rows span; see rows.go.
--hook_rows_next:
 +add_rows_read:
 +  target: database/sql
 +  do:
@@ -29,16 +28,11 @@ index 5abec38..eb00159 100644
 +        path: "go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql"
 +
 +hook_rows_next_locked:
-   target: database/sql
-   where:
--    func: Next
++  target: database/sql
++  where:
 +    func: nextLocked
-     recv: "*Rows"
-   do:
--    - inject_hooks:
--        before: beforeRowsNextInstrumentation
--        after: afterRowsNextInstrumentation
--        path: "go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql"
++    recv: "*Rows"
++  do:
 +    - inject_code:
 +        raw: |
 +          if r, traced := rs.otelcRead.(otelcRowsRead); traced && !rs.closed {
@@ -51,14 +45,45 @@ index 5abec38..eb00159 100644
 +              }
 +            }()
 +          }
++
++hook_rows_close:
++  target: database/sql
++  where:
++    func: close
++    recv: "*Rows"
++    pattern: '^defer rs\.closemu\.Unlock\(\)$'
++  do:
++    - inject_code:
++        raw: |
++          if read, cause := rs.otelcTakeRead(err); read != nil {
++            defer rs.otelcEndRead(read, cause)
++          }
++
+ hook_rows_next:
+   target: database/sql
+   where:
+     func: Next
+     recv: "*Rows"
+   do:
+-    - inject_hooks:
+-        before: beforeRowsNextInstrumentation
+-        after: afterRowsNextInstrumentation
+-        path: "go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql"
++    - inject_code:
++        raw: |
++          if !rs.otelcNextCalled {
++            rs.otelcNextCalled = true
++            defer rs.otelcFirstNext()
++          }
  
- hook_rows_close:
+-hook_rows_close:
++hook_rows_eof:
    target: database/sql
    where:
 -    func: Close
-+    func: close
++    func: Next
      recv: "*Rows"
-+    pattern: '^defer rs\.closemu\.Unlock\(\)$'
++    pattern: '^rs\.hitEOF = true$'
    do:
 -    - inject_hooks:
 -        before: beforeRowsCloseInstrumentation
@@ -66,21 +91,8 @@ index 5abec38..eb00159 100644
 -        path: "go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql"
 +    - inject_code:
 +        raw: |
-+          if read, cause := rs.otelcTakeRead(err); read != nil {
-+            defer rs.otelcEndRead(read, cause)
-+          }
-+
-+hook_rows_next:
-+  target: database/sql
-+  where:
-+    func: Next
-+    recv: "*Rows"
-+  do:
-+    - inject_code:
-+        raw: |
-+          if !rs.otelcNextCalled {
-+            rs.otelcNextCalled = true
-+            defer rs.otelcFirstNext()
++          if rs.otelcHitEOF {
++            rs.otelcEndEOF()
 +          }
 diff --git a/instrumentation/database/sql/otelcsql/rows.go b/instrumentation/database/sql/otelcsql/rows.go
 index f3ff301..c18ffc5 100644
@@ -179,10 +191,10 @@ index f3ff301..c18ffc5 100644
  }
 diff --git a/instrumentation/database/sql/otelcsql/rows_read.go b/instrumentation/database/sql/otelcsql/rows_read.go
 new file mode 100644
-index 0000000..59b46d4
+index 0000000..4330e1a
 --- /dev/null
 +++ b/instrumentation/database/sql/otelcsql/rows_read.go
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,110 @@
 +//go:build ignore
 +
 +// Copyright The OpenTelemetry Authors
@@ -222,17 +234,16 @@ index 0000000..59b46d4
 +// Only the call that closes the rows can take an active read. Snapshot the
 +// cancellation here so cancellation during driver teardown cannot change it.
 +func (rs *Rows) otelcTakeRead(cause error) (otelcRowsRead, error) {
++	// Next owns a terminal EOF even if awaitDone reaches close first.
++	if rs.otelcHitEOF {
++		return nil, nil
++	}
 +	r, _ := rs.otelcRead.(otelcRowsRead)
 +	if r == nil {
 +		return nil, nil
 +	}
 +	if e := rs.contextDone.Load(); e != nil {
 +		cause = *e
-+	}
-+	// Next sets hitEOF only after Close returns. Mirror its decision under
-+	// closemu so a concurrent cancel cannot turn a completed read into an error.
-+	if rs.otelcHitEOF {
-+		cause = nil
 +	}
 +	if !rs.closed && !r.Attempted() && cause != nil {
 +		// Keep an unread canceled result for a possible first Next.
@@ -243,6 +254,18 @@ index 0000000..59b46d4
 +		return nil, nil
 +	}
 +	return r, cause
++}
++
++// Next has closed the rows and is about to set hitEOF. As in Rows.Err,
++// ignore a concurrent cancellation but preserve any driver Close error.
++func (rs *Rows) otelcEndEOF() {
++	rs.closemu.Lock()
++	r, _ := rs.otelcRead.(otelcRowsRead)
++	rs.otelcRead = nil
++	rs.closemu.Unlock()
++	if r != nil {
++		rs.otelcEndRead(r, nil)
++	}
 +}
 +
 +// Next may see cancellation before reaching nextLocked. If close is still

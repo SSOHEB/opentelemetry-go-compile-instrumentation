@@ -7,7 +7,11 @@ for required in ['func (rs *Rows) nextLocked() (doClose, ok bool)', 'func (rs *R
  assert required in s, required
 assert s.count('rows.initContextClose(ctx, txctx)')==3
 s=s.replace('type Rows struct {','type Rows struct {\n otelcRead any; otelcNextCalled, otelcHitEOF bool')
-for name,raw in zip(['nextLocked','close','Next'],(sql/'otelc.yaml').read_text().split('raw: |')[1:]):
+for name,raw in zip(['nextLocked','close','Next','eof'],(sql/'otelc.yaml').read_text().split('raw: |')[1:]):
+ if name=='eof':
+  pos=s.index('rs.hitEOF = true',s.index('func (rs *Rows) Next('))
+  s=s[:pos]+'\n'+'\n'.join(x for x in raw.splitlines() if x.startswith('          '))+'\n'+s[pos:]
+  continue
  pos=s.index('{',s.index('func (rs *Rows) '+name+'('))+1
  if name=='close': pos=s.index('defer rs.closemu.Unlock()',pos)
  s=s[:pos]+'\n'+'\n'.join(x for x in raw.splitlines() if x.startswith('          '))+'\n'+s[pos:]
