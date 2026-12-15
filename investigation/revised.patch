@@ -1,19 +1,21 @@
 diff --git a/instrumentation/database/sql/otelcsql/otelc.yaml b/instrumentation/database/sql/otelcsql/otelc.yaml
-index 5abec38..faa2b2e 100644
+index 5abec38..eb00159 100644
 --- a/instrumentation/database/sql/otelcsql/otelc.yaml
 +++ b/instrumentation/database/sql/otelcsql/otelc.yaml
-@@ -74,7 +74,9 @@ add_new_field_rows:
+@@ -74,7 +74,11 @@ add_new_field_rows:
    do:
      - add_struct_fields:
          new_field:
 -          - name: OtelcRead
 +          - name: otelcNextCalled
 +            type: bool
++          - name: otelcHitEOF
++            type: bool
 +          - name: otelcRead
              type: any
  
  hook_open:
-@@ -306,25 +308,52 @@ hook_stmt_query_context:
+@@ -306,25 +310,54 @@ hook_stmt_query_context:
          after: afterStmtQueryContextInstrumentation
          path: "go.opentelemetry.io/otelc-contrib/instrumentation/database/sql/otelcsql"
  
@@ -44,6 +46,8 @@ index 5abec38..faa2b2e 100644
 +            defer func() {
 +              if ok {
 +                r.Row()
++              } else if doClose && rs.lasterr == io.EOF {
++                rs.otelcHitEOF = true
 +              }
 +            }()
 +          }
@@ -175,10 +179,10 @@ index f3ff301..c18ffc5 100644
  }
 diff --git a/instrumentation/database/sql/otelcsql/rows_read.go b/instrumentation/database/sql/otelcsql/rows_read.go
 new file mode 100644
-index 0000000..8714fa4
+index 0000000..59b46d4
 --- /dev/null
 +++ b/instrumentation/database/sql/otelcsql/rows_read.go
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,99 @@
 +//go:build ignore
 +
 +// Copyright The OpenTelemetry Authors
@@ -224,6 +228,11 @@ index 0000000..8714fa4
 +	}
 +	if e := rs.contextDone.Load(); e != nil {
 +		cause = *e
++	}
++	// Next sets hitEOF only after Close returns. Mirror its decision under
++	// closemu so a concurrent cancel cannot turn a completed read into an error.
++	if rs.otelcHitEOF {
++		cause = nil
 +	}
 +	if !rs.closed && !r.Attempted() && cause != nil {
 +		// Keep an unread canceled result for a possible first Next.
@@ -317,7 +326,7 @@ index cc0e9f3..856c36d 100644
  	go.opentelemetry.io/otel/sdk/metric v1.47.0 // indirect
  	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 diff --git a/test/apps/dbclient/main.go b/test/apps/dbclient/main.go
-index 6f85cbb..914f8f3 100644
+index 6f85cbb..31dae23 100644
 --- a/test/apps/dbclient/main.go
 +++ b/test/apps/dbclient/main.go
 @@ -10,11 +10,16 @@ import (
@@ -354,7 +363,7 @@ index 6f85cbb..914f8f3 100644
 -		doQueryCanceled(ctx, db)
 +	case "query-canceled", "query-canceled-no-next", "first-canceled", "never-read":
 +		doQueryCanceled(ctx, db, *op)
-+	case "late-eof", "late-close", "late-query-row", "close-error", "empty", "two_sets":
++	case "late-eof", "late-close", "late-query-row", "close-error", "empty", "two_sets", "cancel_at_eof":
 +		doRowsClose(ctx, db, *op)
  	case "commented-query":
  		doCommentedQuery(ctx, db)
@@ -397,7 +406,7 @@ index 6f85cbb..914f8f3 100644
 +			log.Fatal(err)
 +		}
 +	} else {
-+		if operation == "empty" || operation == "two_sets" {
++		if operation == "empty" || operation == "two_sets" || operation == "cancel_at_eof" {
 +			query = "SELECT " + operation
 +		}
 +		rows, err := db.QueryContext(ctx, query)
@@ -485,7 +494,7 @@ index 6f85cbb..914f8f3 100644
  
  func doQueryRow(ctx context.Context, db *sql.DB) {
 diff --git a/test/integration/db_client_test.go b/test/integration/db_client_test.go
-index 5628552..3498c5e 100644
+index 5628552..8df4da8 100644
 --- a/test/integration/db_client_test.go
 +++ b/test/integration/db_client_test.go
 @@ -7,10 +7,8 @@ package test
@@ -499,7 +508,7 @@ index 5628552..3498c5e 100644
  	"go.opentelemetry.io/collector/pdata/ptrace"
  	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
  
-@@ -99,22 +97,62 @@ func TestDBClient(t *testing.T) {
+@@ -99,22 +97,63 @@ func TestDBClient(t *testing.T) {
  		requireRowsSpan(t, f.Traces(), span, "rows SELECT testdb", 1)
  	})
  
@@ -515,6 +524,7 @@ index 5628552..3498c5e 100644
 +		{"late-close", 1},
 +		{"late-query-row", 1},
 +		{"empty", 0},
++		{"cancel_at_eof", 0},
 +		{"two_sets", 1},
 +		{"close-error", 1},
 +	} {
@@ -575,10 +585,10 @@ index 5628552..3498c5e 100644
  		// Rows closed without a call to Next get no rows span.
  		f := testutil.NewTestFixture(t)
 diff --git a/test/shared/testdb/testdb.go b/test/shared/testdb/testdb.go
-index 21a9b1f..2f5929d 100644
+index 21a9b1f..08c9000 100644
 --- a/test/shared/testdb/testdb.go
 +++ b/test/shared/testdb/testdb.go
-@@ -106,10 +106,25 @@ func (c *testConn) Ping(ctx context.Context) error {
+@@ -106,10 +106,28 @@ func (c *testConn) Ping(ctx context.Context) error {
  	return nil
  }
  
@@ -598,6 +608,9 @@ index 21a9b1f..2f5929d 100644
 +		return &testRows{columns: []string{"id"}, more: true}, nil
 +	}
 +	closeRows, _ := ctx.Value(closeKey{}).(func() error)
++	if query == "SELECT cancel_at_eof" {
++		return &testRows{columns: []string{"id"}, onEOF: closeRows}, nil
++	}
  	return &testRows{
 -		columns: []string{"id", "name"},
 +		closeRows: closeRows,
@@ -605,13 +618,14 @@ index 21a9b1f..2f5929d 100644
  		data: [][]driver.Value{
  			{int64(1), "alice"},
  		},
-@@ -170,9 +185,11 @@ func (t *testTx) Rollback() error {
+@@ -170,9 +188,12 @@ func (t *testTx) Rollback() error {
  }
  
  type testRows struct {
 -	columns []string
 -	data    [][]driver.Value
 -	pos     int
++	onEOF     func() error
 +	closeRows func() error
 +	more      bool
 +	columns   []string
@@ -620,7 +634,7 @@ index 21a9b1f..2f5929d 100644
  }
  
  func (r *testRows) Columns() []string {
-@@ -180,6 +197,9 @@ func (r *testRows) Columns() []string {
+@@ -180,11 +201,19 @@ func (r *testRows) Columns() []string {
  }
  
  func (r *testRows) Close() error {
@@ -630,7 +644,17 @@ index 21a9b1f..2f5929d 100644
  	return nil
  }
  
-@@ -196,9 +216,14 @@ func (r *testRows) Next(dest []driver.Value) error {
+ func (r *testRows) Next(dest []driver.Value) error {
+ 	if r.pos >= len(r.data) {
++		if r.onEOF != nil {
++			if err := r.onEOF(); err != nil {
++				return err
++			}
++		}
+ 		return io.EOF
+ 	}
+ 	row := r.data[r.pos]
+@@ -196,9 +225,14 @@ func (r *testRows) Next(dest []driver.Value) error {
  }
  
  func (r *testRows) HasNextResultSet() bool {
